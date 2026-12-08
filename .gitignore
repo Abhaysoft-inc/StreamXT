@@ -45,3 +45,5 @@ next-env.d.ts
 /.clerk/
 
 /server/certs
+/stream-server/target/
+*.pdb

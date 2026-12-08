@@ -1,0 +1,31 @@
+[package]
+name = "streamxt-stream-server"
+version = "2.0.0"
+edition = "2021"
+description = "High-performance Rust ingest server, signaling relay, and native WebRTC cloud compositor for StreamXT"
+
+[[bin]]
+name = "streamxt-stream-server"
+path = "src-rust/main.rs"
+
+[dependencies]
+axum = "0.8"
+tokio = { version = "1", features = ["full"] }
+tower-http = { version = "0.6", features = ["cors"] }
+socketioxide = { version = "0.18", features = ["state", "tracing", "extensions"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+jsonwebtoken = { version = "12", default-features = false, features = ["rust_crypto"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+dotenvy = "0.15"
+bytes = { version = "1", features = ["serde"] }
+regex = "1"
+chrono = "0.4"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tiny-skia = "0.12"
+ab_glyph = "0.2"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+base64 = "0.22"
+sysinfo = "0.33"
+webrtc = "0.17"

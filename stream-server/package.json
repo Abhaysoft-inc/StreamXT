@@ -4,10 +4,15 @@
   "description": "Scalable FFmpeg RTMP ingestion worker for StreamXT",
   "main": "dist/server.js",
   "scripts": {
-    "dev": "tsx watch src/server.ts",
-    "build": "tsc",
-    "start": "node dist/server.js",
-    "typecheck": "tsc --noEmit"
+    "dev": "cargo run --release",
+    "dev:debug": "cargo run",
+    "build": "cargo build --release",
+    "start": "cargo run --release",
+    "typecheck": "cargo check",
+    "dev:node": "tsx watch src/server.ts",
+    "build:node": "tsc",
+    "start:node": "node dist/server.js",
+    "typecheck:node": "tsc --noEmit"
   },
   "keywords": [],
   "author": "",
