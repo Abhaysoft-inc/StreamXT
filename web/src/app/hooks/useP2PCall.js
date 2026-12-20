@@ -101,31 +101,23 @@ export default function useP2PCall({
     }
   }, [closePeerEntry])
 
+  // `remoteOffer` is set when we answer: the transceivers then come from the offer.
   const createPeerEntry = useCallback(
-    async (peer) => {
+    async (peer, remoteOffer = null) => {
       closePeerEntry(peer.peerId)
 
       const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS })
-      const audioTransceiver = pc.addTransceiver('audio', { direction: 'sendrecv' })
-      const camTransceiver = pc.addTransceiver('video', { direction: 'sendrecv' })
-      // Host allocates an extra video transceiver so cloud compositor gets camera & screen simultaneously
-      const screenTransceiver =
-        role === 'host' && peer.role === 'compositor'
-          ? pc.addTransceiver('video', { direction: 'sendrecv' })
-          : null
-
       const entry = {
         peer,
         pc,
-        audioSender: audioTransceiver.sender,
-        camSender: camTransceiver.sender,
-        screenSender: screenTransceiver?.sender || null,
+        audioSender: null,
+        camSender: null,
+        screenSender: null,
         pendingIce: [],
         tracksByMid: new Map(),
       }
+      // Registered before any await, so ICE candidates that arrive meanwhile are queued.
       peersRef.current.set(peer.peerId, entry)
-
-      await applyLocalTracksToEntry(entry)
 
       pc.ontrack = (event) => {
         const mid = event.transceiver?.mid ?? `${event.track.kind}-${entry.tracksByMid.size}`
@@ -150,6 +142,30 @@ export default function useP2PCall({
         else if (st === 'failed' || st === 'disconnected') setConnectionState(st)
       }
 
+      if (remoteOffer) {
+        // Answering: send on the transceivers the offer created. Transceivers added with
+        // addTransceiver() before setRemoteDescription() are never matched to the offer's
+        // m-lines, so anything sent on them would never reach the other side.
+        await pc.setRemoteDescription(new RTCSessionDescription(remoteOffer))
+        const transceivers = pc.getTransceivers()
+        const audioT = transceivers.find((t) => t.receiver.track.kind === 'audio') || null
+        const videoTs = transceivers.filter((t) => t.receiver.track.kind === 'video')
+        for (const t of [audioT, ...videoTs]) {
+          if (t) t.direction = 'sendrecv'
+        }
+        entry.audioSender = audioT?.sender || null
+        entry.camSender = videoTs[0]?.sender || null
+        entry.screenSender = videoTs[1]?.sender || null
+      } else {
+        entry.audioSender = pc.addTransceiver('audio', { direction: 'sendrecv' }).sender
+        entry.camSender = pc.addTransceiver('video', { direction: 'sendrecv' }).sender
+        // Host allocates an extra video transceiver so cloud compositor gets camera & screen simultaneously
+        if (role === 'host' && peer.role === 'compositor') {
+          entry.screenSender = pc.addTransceiver('video', { direction: 'sendrecv' }).sender
+        }
+      }
+
+      await applyLocalTracksToEntry(entry)
       return entry
     },
     [applyLocalTracksToEntry, closePeerEntry, role, syncStreamsForPeer],
@@ -282,8 +298,7 @@ export default function useP2PCall({
         if (peerObj.role === 'host') setHostPeer(peerObj)
         if (peerObj.role === 'guest') setGuestPeer(peerObj)
 
-        const entry = await createPeerEntry(peerObj)
-        await entry.pc.setRemoteDescription(new RTCSessionDescription(sdp))
+        const entry = await createPeerEntry(peerObj, sdp)
         await flushPendingIce(entry)
         const answer = await entry.pc.createAnswer()
         await entry.pc.setLocalDescription(answer)
