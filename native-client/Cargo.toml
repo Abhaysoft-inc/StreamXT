@@ -1,0 +1,53 @@
+[package]
+name = "streamxt"
+version = "0.1.0"
+edition = "2024"
+description = "StreamXT native streaming client: GPU capture, hardware encode, resilient upload"
+default-run = "streamxt"
+
+[lib]
+name = "streamxt"
+path = "src/lib.rs"
+
+[[bin]]
+name = "streamxt"
+path = "src/main.rs"
+
+[[bin]]
+name = "streamxt-cli"
+path = "src/bin/streamxt-cli.rs"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true
+
+[dependencies]
+ab_glyph = "0.2"
+anyhow = "1.0.105"
+base64 = "0.23.1"
+bytes = "1.12.2"
+chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
+clap = { version = "4.6.10", features = ["derive"] }
+cpal = "0.18.2"
+dirs = "7.0.0"
+eframe = { version = "0.38.0", default-features = false, features = ["glow", "default_fonts", "clipboard", "links"] }
+egui = "0.38.0"
+fast_image_resize = "5"
+futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
+log = "0.4"
+reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls"] }
+rpassword = "7.5.5"
+rtrb = "0.4.1"
+rustls = { version = "0.23.48", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.157"
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "process", "io-util", "sync", "time", "signal", "net", "fs"] }
+tokio-tungstenite = { version = "0.30.0", features = ["rustls-tls-webpki-roots"] }
+url = "2.5.9"
+webrtc = "0.17"
+
+[target."cfg(windows)".dependencies]
+windows = { version = "0.62", features = ["Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Gdi", "Win32_Foundation"] }
+windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_System_Console", "Win32_Security_Cryptography", "Win32_Media"] }

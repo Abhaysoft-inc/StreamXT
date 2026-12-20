@@ -47,3 +47,4 @@ next-env.d.ts
 /server/certs
 /stream-server/target/
 *.pdb
+/native-client/target/
