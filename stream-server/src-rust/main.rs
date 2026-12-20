@@ -29,7 +29,10 @@ use crate::config::AppConfig;
 use crate::ffmpeg_manager::FfmpegManager;
 use crate::signaling::{register_p2p_namespace, SignalingState};
 use crate::status_reporter::StatusReporter;
-use crate::ticket::{verify_stream_ticket, StreamMode, StreamTicketClaims};
+use crate::ticket::{verify_stream_ticket_allow_expired, StreamMode, StreamTicketClaims};
+
+/// How long a native client's encoder output stays on air after its socket drops.
+const NATIVE_RECONNECT_GRACE: Duration = Duration::from_secs(20);
 
 #[derive(Clone)]
 struct AppState {
@@ -142,8 +145,10 @@ async fn main() {
 
     // Root ingest namespace (`/`) authenticated with HS256 stream ticket
     let cfg_auth = config.clone();
+    let ff_auth = ffmpeg.clone();
     let auth_middleware = move |s: SocketRef, Data::<AuthHandshake>(auth)| {
         let secret = cfg_auth.stream_ticket_secret.clone();
+        let ff_auth = ff_auth.clone();
         async move {
             let token = auth
                 .token
@@ -152,8 +157,17 @@ async fn main() {
                 .filter(|t| !t.is_empty())
                 .ok_or_else(|| "Missing stream authorization ticket".to_string())?;
 
-            let claims = verify_stream_ticket(token, &secret)
+            let (claims, expired) = verify_stream_ticket_allow_expired(token, &secret)
                 .map_err(|_| "Invalid or expired stream authorization ticket".to_string())?;
+
+            // Tickets live 10 minutes; streams last hours. A native client whose network
+            // dropped may re-attach with its original (validly signed) ticket, but only to
+            // the session that ticket names, and only while that session is still on air.
+            if expired
+                && !(claims.mode == StreamMode::Native && ff_auth.has_worker(&claims.session_id).await)
+            {
+                return Err("Invalid or expired stream authorization ticket".to_string());
+            }
 
             s.extensions.insert(SocketAuthExt {
                 claims,
@@ -276,8 +290,27 @@ async fn main() {
                 // Disconnect cleanup (Cloud mode stays alive on transient host drop!)
                 let ff_disc = ff_h.clone();
                 let cl_disc = claims.clone();
-                s.on_disconnect(async move |_: SocketRef| {
+                s.on_disconnect(async move |s: SocketRef| {
                     if cl_disc.mode == StreamMode::Cloud && !is_comp {
+                        return;
+                    }
+                    if cl_disc.mode == StreamMode::Native {
+                        // Keep the RTMP output open through a short network blip. If the
+                        // client re-attaches (control socket changes) we leave it running.
+                        let gone_sid = s.id.to_string();
+                        tokio::spawn(async move {
+                            tokio::time::sleep(NATIVE_RECONNECT_GRACE).await;
+                            if ff_disc.control_sid_of(&cl_disc.session_id).await.as_deref()
+                                == Some(gone_sid.as_str())
+                            {
+                                info!(
+                                    "[stream:{}] Native client did not reconnect within {}s, stopping",
+                                    cl_disc.session_id,
+                                    NATIVE_RECONNECT_GRACE.as_secs()
+                                );
+                                ff_disc.stop_stream(&cl_disc.session_id).await;
+                            }
+                        });
                         return;
                     }
                     ff_disc.stop_stream(&cl_disc.session_id).await;

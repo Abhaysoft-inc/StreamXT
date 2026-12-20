@@ -29,7 +29,7 @@ export const createStreamSessionSchema = z
     streamKey: z.string().trim().max(256).optional(),
     rtmpUrl: z.string().trim().optional(),
     targets: z.array(rtmpTargetItemSchema).min(1).max(5).optional(),
-    mode: z.enum(['cloud', 'browser']).default('cloud'),
+    mode: z.enum(['cloud', 'browser', 'native']).default('cloud'),
     roomId: z.string().trim().max(80).optional(),
     title: z.string().trim().max(100).optional(),
     quality: z.enum(['720p30', '1080p30', '720p60']).default('720p30'),

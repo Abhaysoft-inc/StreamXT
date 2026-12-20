@@ -16,7 +16,7 @@ use tracing::{error, info, warn};
 
 use crate::config::AppConfig;
 use crate::status_reporter::StatusReporter;
-use crate::ticket::{StreamQuality, StreamTicketClaims};
+use crate::ticket::{StreamMode, StreamQuality, StreamTicketClaims};
 
 #[derive(Clone, Copy)]
 struct QualityPreset {
@@ -103,12 +103,55 @@ fn build_output_args(rtmp_targets: &[String]) -> Vec<String> {
     ]
 }
 
+/// Line reader that treats both `\n` and `\r` as terminators. FFmpeg's `-stats` progress
+/// overwrites itself with `\r`, so a plain `.lines()` reader sees no stats until exit.
+struct StderrLines<R> {
+    inner: BufReader<R>,
+    buf: Vec<u8>,
+}
+
+impl<R: tokio::io::AsyncRead + Unpin> StderrLines<R> {
+    fn new(inner: R) -> Self {
+        Self { inner: BufReader::new(inner), buf: Vec::with_capacity(256) }
+    }
+
+    async fn next_line(&mut self) -> std::io::Result<Option<String>> {
+        loop {
+            let available = self.inner.fill_buf().await?;
+            if available.is_empty() {
+                if self.buf.is_empty() {
+                    return Ok(None);
+                }
+                let line = String::from_utf8_lossy(&self.buf).into_owned();
+                self.buf.clear();
+                return Ok(Some(line));
+            }
+            if let Some(pos) = available.iter().position(|b| *b == b'\n' || *b == b'\r') {
+                self.buf.extend_from_slice(&available[..pos]);
+                self.inner.consume(pos + 1);
+                if self.buf.is_empty() {
+                    continue; // collapse "\r\n" and blank updates
+                }
+                let line = String::from_utf8_lossy(&self.buf).into_owned();
+                self.buf.clear();
+                return Ok(Some(line));
+            }
+            let len = available.len();
+            self.buf.extend_from_slice(available);
+            self.inner.consume(len);
+        }
+    }
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct StreamReadyPayload<'a> {
     session_id: &'a str,
     mode: &'a str,
     target_count: usize,
+    /// True when the control socket re-attached to an encoder that was already running,
+    /// so a native client must continue its byte stream instead of re-sending headers.
+    resumed: bool,
 }
 
 #[derive(Serialize)]
@@ -195,6 +238,16 @@ impl FfmpegManager {
             });
     }
 
+    pub async fn has_worker(&self, session_id: &str) -> bool {
+        self.workers.read().await.contains_key(session_id)
+    }
+
+    pub async fn control_sid_of(&self, session_id: &str) -> Option<String> {
+        let worker = self.workers.read().await.get(session_id).cloned()?;
+        let sid = worker.control_sid.lock().await.clone();
+        Some(sid)
+    }
+
     pub async fn has_capacity(&self) -> bool {
         self.workers.read().await.len() < self.config.max_concurrent_streams
     }
@@ -240,6 +293,7 @@ impl FfmpegManager {
                         session_id: &claims.session_id,
                         mode: claims.mode.as_str(),
                         target_count: claims.rtmp_targets.len(),
+                        resumed: true,
                     },
                 )
                 .await;
@@ -261,6 +315,29 @@ impl FfmpegManager {
             self.reporter
                 .report(&claims.session_id, "FAILED", None, Some("Worker capacity exceeded"))
                 .await;
+            return;
+        }
+
+        if claims.mode == StreamMode::Native {
+            // The native client already sends broadcast-ready H.264 + AAC in FLV, so the
+            // server only remuxes. No decode or encode: near-zero CPU per stream.
+            let mut args: Vec<String> = vec![
+                "-hide_banner".into(),
+                "-y".into(),
+                "-loglevel".into(),
+                "warning".into(),
+                "-stats".into(),
+                "-stats_period".into(),
+                "1".into(),
+                "-f".into(),
+                "flv".into(),
+                "-i".into(),
+                "pipe:0".into(),
+                "-c".into(),
+                "copy".into(),
+            ];
+            args.extend(build_output_args(&claims.rtmp_targets));
+            self.spawn_worker(io, control_sid, claims, args, None).await;
             return;
         }
 
@@ -595,7 +672,7 @@ impl FfmpegManager {
         tokio::spawn(async move {
             let fps_re = Regex::new(r"fps=\s*([\d.]+)").unwrap();
             let bitrate_re = Regex::new(r"bitrate=\s*([\d.]+)kbits/s").unwrap();
-            let mut reader = BufReader::new(stderr).lines();
+            let mut reader = StderrLines::new(stderr);
             let mut last_error_line = String::new();
 
             loop {
@@ -718,6 +795,7 @@ impl FfmpegManager {
                 session_id: &claims.session_id,
                 mode: claims.mode.as_str(),
                 target_count: claims.rtmp_targets.len(),
+                resumed: false,
             },
         )
         .await;

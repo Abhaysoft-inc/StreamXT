@@ -7,7 +7,7 @@ import { prisma } from '../../services/db';
 const streamTicketSecret = new TextEncoder().encode(env.STREAM_TICKET_SECRET);
 
 export type StreamQuality = '720p30' | '1080p30' | '720p60';
-export type StreamMode = 'cloud' | 'browser';
+export type StreamMode = 'cloud' | 'browser' | 'native';
 
 export interface StreamTargetInput {
   destination: 'youtube' | 'custom_rtmp';

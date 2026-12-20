@@ -30,7 +30,7 @@ model StreamSession {
   title           String?
   destination     String    // 'youtube' | 'custom_rtmp' | 'multistream'
   destinations    Json?
-  mode            String    @default("cloud") // 'cloud' | 'browser'
+  mode            String    @default("cloud") // 'cloud' | 'browser' | 'native'
   quality         String    @default("720p30")
   status          String    @default("PREPARING") // 'PREPARING' | 'LIVE' | 'ENDED' | 'FAILED'
   workerUrl       String

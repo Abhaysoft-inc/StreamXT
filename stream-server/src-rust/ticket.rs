@@ -29,6 +29,8 @@ impl StreamQuality {
 pub enum StreamMode {
     Cloud,
     Browser,
+    /// Native desktop client: pushes ready-to-air H.264/AAC FLV, server only remuxes (`-c copy`).
+    Native,
 }
 
 impl StreamMode {
@@ -36,6 +38,7 @@ impl StreamMode {
         match self {
             Self::Cloud => "cloud",
             Self::Browser => "browser",
+            Self::Native => "native",
         }
     }
 }
@@ -63,11 +66,18 @@ struct RawTicketPayload {
     quality: Option<String>,
     rtmp_targets: Option<Vec<String>>,
     rtmp_target: Option<String>,
+    exp: Option<u64>,
 }
 
-pub fn verify_stream_ticket(token: &str, secret: &str) -> Result<StreamTicketClaims, String> {
+/// Verifies the signature and claims but reports expiry instead of rejecting it, so a
+/// client can re-attach to a session that is still live after its ticket aged out.
+/// Returns `(claims, expired)`.
+pub fn verify_stream_ticket_allow_expired(
+    token: &str,
+    secret: &str,
+) -> Result<(StreamTicketClaims, bool), String> {
     let mut validation = Validation::new(Algorithm::HS256);
-    validation.validate_exp = true;
+    validation.validate_exp = false;
     validation.required_spec_claims.clear();
 
     let key = DecodingKey::from_secret(secret.as_bytes())
@@ -76,6 +86,11 @@ pub fn verify_stream_ticket(token: &str, secret: &str) -> Result<StreamTicketCla
         .map_err(|e| format!("Invalid stream ticket: {e}"))?;
 
     let payload = decoded.claims;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let expired = payload.exp.is_some_and(|exp| exp <= now);
     let session_id = payload
         .session_id
         .filter(|s| !s.trim().is_empty())
@@ -112,10 +127,11 @@ pub fn verify_stream_ticket(token: &str, secret: &str) -> Result<StreamTicketCla
 
     let mode = match payload.mode.as_deref() {
         Some("browser") => StreamMode::Browser,
+        Some("native") => StreamMode::Native,
         _ => StreamMode::Cloud,
     };
 
-    Ok(StreamTicketClaims {
+    let claims = StreamTicketClaims {
         session_id,
         user_id,
         destination: payload.destination.unwrap_or_else(|| "youtube".to_string()),
@@ -123,5 +139,6 @@ pub fn verify_stream_ticket(token: &str, secret: &str) -> Result<StreamTicketCla
         room_id: payload.room_id.filter(|r| !r.trim().is_empty()),
         quality,
         rtmp_targets,
-    })
+    };
+    Ok((claims, expired))
 }
